@@ -1,0 +1,98 @@
+name: "&loop Books App Store screenshots"
+
+# Takes the App Store screenshots of the &loop Books iPhone app on a 6.9"
+# simulator, with the sample-data demo account (made-up numbers) served by
+# a local copy of the server. No Apple keys or other secrets are used
+# beyond reading uid01/andloop, and the pictures hold only made-up data.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "andloop branch to use"
+        default: main
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: andloop-screenshots
+  cancel-in-progress: true
+
+jobs:
+  shots:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: uid01/andloop
+          token: ${{ secrets.MOBILE_REPO_TOKEN }}
+          ref: ${{ inputs.ref }}
+          sparse-checkout: |
+            ios
+            glueWebUI
+          persist-credentials: false
+      - name: Select the newest Xcode
+        run: |
+          latest=$(ls -d /Applications/Xcode_*.app | grep -viE 'beta|release_candidate|_rc' | sort -V | tail -1)
+          sudo xcode-select -s "$latest"
+          xcodebuild -version | head -1
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: glueWebUI/go.mod
+          cache-dependency-path: glueWebUI/go.sum
+      - name: Start the sample-data server
+        working-directory: glueWebUI
+        run: |
+          go build -o "$RUNNER_TEMP/financedev" ./finance/cmd/financedev
+          nohup "$RUNNER_TEMP/financedev" -demo -addr 127.0.0.1:8080 -static static > "$RUNNER_TEMP/server.log" 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf -o /dev/null http://127.0.0.1:8080/finance/app/ios/app.json && break
+            sleep 1
+          done
+          curl -sf -o /dev/null http://127.0.0.1:8080/finance/app/ios/app.json || { tail -20 "$RUNNER_TEMP/server.log"; exit 1; }
+          echo "Server is up"
+      - name: Build the app for the simulator
+        working-directory: ios
+        run: |
+          # Only this simulator build may load the local http server.
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" Info.plist 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" Info.plist
+          xcodebuild -quiet -project AndLoop.xcodeproj -scheme AndLoop -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build
+          echo "APP=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Debug-iphonesimulator/AndLoop.app)" >> "$GITHUB_ENV"
+      - name: Take the screenshots
+        run: |
+          runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x["isAvailable"] and x["platform"]=="iOS"]; print(r[-1]["identifier"])')
+          dtype=$(xcrun simctl list devicetypes -j | python3 -c 'import json,sys; t=[x for x in json.load(sys.stdin)["devicetypes"] if "Pro Max" in x["name"] and x["name"].startswith("iPhone")]; print(t[-1]["identifier"])')
+          echo "Simulator: $dtype on $runtime"
+          udid=$(xcrun simctl create shots "$dtype" "$runtime")
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b > /dev/null
+          xcrun simctl ui "$udid" appearance light
+          xcrun simctl status_bar "$udid" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
+          xcrun simctl install "$udid" "$APP"
+          mkdir -p shots
+          shoot() {
+            SIMCTL_CHILD_ANDLOOP_BASE=http://127.0.0.1:8080 SIMCTL_CHILD_ANDLOOP_START="$2" \
+              xcrun simctl launch --terminate-running-process "$udid" io.andloop.app > /dev/null
+            sleep 12
+            xcrun simctl io "$udid" screenshot --type=png "shots/$1.png" > /dev/null
+            echo "Took $1"
+          }
+          # The first launch warms up the web view; its picture is retaken.
+          shoot 01-home /finance/app/books
+          shoot 01-home /finance/app/books
+          shoot 02-check /finance/app/books/review
+          shoot 03-invoices /finance/app/invoices
+          shoot 04-taxes /finance/app/books/taxes
+          shoot 05-money /finance/app/books/txns
+          shoot 06-receipts /finance/app/books/receipts
+          sips -g pixelWidth -g pixelHeight shots/01-home.png | tail -2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: andloop-screenshots
+          path: shots/*.png
+          retention-days: 7
