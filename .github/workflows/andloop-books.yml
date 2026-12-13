@@ -35,12 +35,16 @@ jobs:
           ref: ${{ inputs.ref }}
           sparse-checkout: ios
           persist-credentials: false
-      - name: Select Xcode 26
+      # From April 2027 App Store Connect only takes builds made with the
+      # iOS 27 SDK (Xcode 27 or later), so this picks the newest released Xcode
+      # on the runner and warns if it is older than 27.
+      - name: Select the newest Xcode
         run: |
-          latest=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
-          [ -z "$latest" ] && latest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          latest=$(ls -d /Applications/Xcode_*.app | grep -viE 'beta|release_candidate|_rc' | sort -V | tail -1)
           sudo xcode-select -s "$latest"
           xcodebuild -version | head -1
+          major=$(xcodebuild -version | head -1 | sed -E 's/^Xcode ([0-9]+).*/\1/')
+          if [ "$major" -lt 27 ]; then echo "::warning::Xcode $major is in use. App Store Connect needs Xcode 27 or later from April 2027."; fi
       - name: Build and upload
         working-directory: ios
         env:
