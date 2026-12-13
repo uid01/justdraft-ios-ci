@@ -91,6 +91,20 @@ jobs:
           shoot 05-money /finance/app/books/txns
           shoot 06-receipts /finance/app/books/receipts
           sips -g pixelWidth -g pixelHeight shots/01-home.png | tail -2
+      - name: Save the screenshots to the private andloop repo
+        env:
+          TOKEN: ${{ secrets.MOBILE_REPO_TOKEN }}
+        run: |
+          set -e
+          dir="$RUNNER_TEMP/shots-repo"
+          mkdir -p "$dir" && cp shots/*.png "$dir"/
+          cd "$dir"
+          git init -q -b app-store-screenshots
+          git config user.name "andloop screenshots"
+          git config user.email "screenshots@users.noreply.github.com"
+          git add *.png
+          git commit -q -m "App Store screenshots from ${{ inputs.ref }}"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/uid01/andloop.git" app-store-screenshots
       - uses: actions/upload-artifact@v4
         with:
           name: andloop-screenshots
