@@ -59,6 +59,9 @@ jobs:
           # Only this simulator build may load the local http server.
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" Info.plist 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" Info.plist
+          # Keep the local http server's pages inside the app instead of Safari.
+          grep -q 'if url.scheme != "https" { return outside(url) }' AndLoop/RootController.swift
+          sed -i '' 's/if url.scheme != "https" { return outside(url) }/if url.scheme != Site.base.scheme { return outside(url) }/' AndLoop/RootController.swift
           xcodebuild -quiet -project AndLoop.xcodeproj -scheme AndLoop -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build
@@ -66,7 +69,7 @@ jobs:
       - name: Take the screenshots
         run: |
           runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x["isAvailable"] and x["platform"]=="iOS"]; print(r[-1]["identifier"])')
-          dtype=$(xcrun simctl list devicetypes -j | python3 -c 'import json,sys; t=[x for x in json.load(sys.stdin)["devicetypes"] if "Pro Max" in x["name"] and x["name"].startswith("iPhone")]; print(t[-1]["identifier"])')
+          dtype=$(xcrun simctl list devicetypes -j | python3 -c 'import json,sys; t=[x for x in json.load(sys.stdin)["devicetypes"] if "Pro Max" in x["name"] and x["name"].startswith("iPhone")]; print(max(t, key=lambda x: x.get("minRuntimeVersion",0))["identifier"])')
           echo "Simulator: $dtype on $runtime"
           udid=$(xcrun simctl create shots "$dtype" "$runtime")
           xcrun simctl boot "$udid"
