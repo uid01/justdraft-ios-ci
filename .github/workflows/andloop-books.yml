@@ -1,0 +1,58 @@
+name: "&loop Books to TestFlight"
+
+# Builds the &loop Books iPhone app from uid01/andloop, signs it with the
+# Apple keys saved on this repo, and sends it to TestFlight. Start it from
+# the Actions tab. This repo's logs can be public, so the build prints only
+# short status lines and keeps no files.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "andloop branch to build"
+        default: main
+        required: true
+      upload:
+        description: "Send to TestFlight"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: andloop-books
+  cancel-in-progress: false
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: uid01/andloop
+          token: ${{ secrets.MOBILE_REPO_TOKEN }}
+          ref: ${{ inputs.ref }}
+          sparse-checkout: ios
+          persist-credentials: false
+      - name: Select Xcode 26
+        run: |
+          latest=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          [ -z "$latest" ] && latest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$latest"
+          xcodebuild -version | head -1
+      - name: Build and upload
+        working-directory: ios
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          SKIP_UPLOAD: ${{ inputs.upload && 'false' || 'true' }}
+          FASTLANE_SKIP_UPDATE_CHECK: "1"
+          FASTLANE_HIDE_TIMESTAMP: "1"
+          FASTLANE_DISABLE_COLORS: "1"
+          FASTLANE_OPT_OUT_USAGE: "1"
+        run: |
+          gem install fastlane --no-document --silent
+          fastlane beta
